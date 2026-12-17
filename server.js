@@ -1,7 +1,5 @@
 const express = require('express');
 const multer = require('multer');
-const AdmZip = require('adm-zip');
-const { exec } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const cors = require('cors');
@@ -10,120 +8,115 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-// Carpeta temporal para subidas y builds
-const uploadDir = path.join(__dirname, 'uploads');
-const buildsDir = path.join(__dirname, 'builds');
-if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir);
-if (!fs.existsSync(buildsDir)) fs.mkdirSync(buildsDir);
+const uploadsDir = path.join(__dirname, 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
 
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, uploadDir),
-  filename: (req, file, cb) => cb(null, `${Date.now()}-${file.originalname}`)
+  destination: (req, file, cb) => cb(null, uploadsDir),
+  filename: (req, file, cb) => {
+    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');
+    cb(null, `${Date.now()}-${safeName}`);
+  }
 });
-const upload = multer({ storage });
 
-// Página sencilla para subir el juego
+const upload = multer({
+  storage,
+  limits: { fileSize: 100 * 1024 * 1024 } // hasta 100 MB
+});
+
 app.get('/', (req, res) => {
-  res.send(`
-    <h2>Generador EXE - La Rebelión de Santa</h2>
-    <form action="/build" method="POST" enctype="multipart/form-data">
-      <label>Nombre del juego:</label><br>
-      <input type="text" name="appName" value="LaRebelionDeSanta" required><br><br>
-      <label>Sube tu index.html o un .zip con el juego:</label><br>
-      <input type="file" name="gameFile" accept=".html,.zip" required><br><br>
-      <button type="submit">Compilar a .EXE</button>
-    </form>
-  `);
+  res.json({
+    ok: true,
+    service: 'html2apk-ultra-server-v2',
+    endpoints: ['POST /upload', 'GET /download/:filename', 'POST /trigger-win32']
+  });
 });
 
-app.post('/build', upload.single('gameFile'), (req, res) => {
-  if (!req.file) return res.status(400).send('No subiste ningún archivo.');
+// Recibe el archivo (.zip o .html) y devuelve la URL pública para GitHub Actions
+app.post('/upload', upload.single('gameFile'), (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ ok: false, error: 'No se recibió ningún archivo.' });
+  }
 
-  const appName = (req.body.appName || 'LaRebelionDeSanta').replace(/[^a-zA-Z0-9_-]/g, '');
-  const jobId = Date.now().toString();
-  const workDir = path.join(buildsDir, jobId);
-  const resourcesDir = path.join(workDir, 'resources');
+  const baseUrl = `${req.protocol}://${req.get('host')}`;
+  const downloadUrl = `${baseUrl}/download/${encodeURIComponent(req.file.filename)}`;
 
-  fs.mkdirSync(resourcesDir, { recursive: true });
+  return res.json({
+    ok: true,
+    filename: req.file.filename,
+    downloadUrl
+  });
+});
+
+// Sirve el archivo para que GitHub Actions lo descargue
+app.get('/download/:filename', (req, res) => {
+  const safeFile = path.basename(req.params.filename);
+  const filePath = path.join(uploadsDir, safeFile);
+
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).send('Archivo no encontrado o expirado.');
+  }
+
+  return res.download(filePath, safeFile);
+});
+
+// Opcional: dispara el workflow build-win32.yml desde el servidor usando GITHUB_TOKEN en Render
+app.post('/trigger-win32', async (req, res) => {
+  const token = process.env.GITHUB_TOKEN;
+  const repo = process.env.GITHUB_REPO || 'jeffersonhernandezdavila-ux/html2apk-ultra-server-v2';
+
+  if (!token) {
+    return res.status(400).json({
+      ok: false,
+      error: 'Falta GITHUB_TOKEN en las variables de entorno de Render.'
+    });
+  }
+
+  const {
+    app_name = 'LaRebelionDeSanta',
+    game_url = '',
+    width = '1024',
+    height = '600',
+    fullscreen = 'false'
+  } = req.body || {};
 
   try {
-    // 1. Si es .zip, lo descomprimimos; si es .html, lo copiamos como index.html
-    if (req.file.originalname.endsWith('.zip')) {
-      const zip = new AdmZip(req.file.path);
-      zip.extractAllTo(resourcesDir, true);
-    } else {
-      fs.copyFileSync(req.file.path, path.join(resourcesDir, 'index.html'));
+    const ghRes = await fetch(
+      `https://api.github.com/repos/${repo}/actions/workflows/build-win32.yml/dispatches`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          ref: 'main',
+          inputs: {
+            app_name: String(app_name),
+            game_url: String(game_url),
+            width: String(width),
+            height: String(height),
+            fullscreen: String(fullscreen)
+          }
+        })
+      }
+    );
+
+    if (!ghRes.ok) {
+      const errText = await ghRes.text();
+      return res.status(ghRes.status).json({ ok: false, error: errText });
     }
 
-    // 2. Creamos el archivo de configuración de Neutralinojs
-    const neuConfig = {
-      applicationId: `js.neutralino.${appName.toLowerCase()}`,
-      version: "1.0.0",
-      defaultMode: "window",
-      documentRoot: "/resources/",
-      url: "/",
-      enableServer: true,
-      enableNativeAPI: false,
-      modes: {
-        window: {
-          title: appName,
-          width: 1024,
-          height: 600,
-          fullScreen: false,
-          alwaysOnTop: false,
-          resizable: true,
-          exitProcessOnClose: true
-        }
-      },
-      cli: {
-        binaryName: appName,
-        resourcesPath: "/resources/",
-        extensionsPath: "/extensions/",
-        clientLibrary: "/resources/js/neutralino.js",
-        binaryVersion: "5.4.0",
-        clientVersion: "5.4.0"
-      }
-    };
-
-    fs.writeFileSync(path.join(workDir, 'neutralino.config.json'), JSON.stringify(neuConfig, null, 2));
-
-    // 3. Ejecutamos el build usando neu CLI (instalado en el Dockerfile / Render)
-    exec('neu update && neu build', { cwd: workDir }, (error, stdout, stderr) => {
-      if (error) {
-        console.error(stderr);
-        return res.status(500).send(`Error al compilar: <pre>${stderr || error.message}</pre>`);
-      }
-
-      // 4. Empaquetamos el .exe de Windows + resources.neu en un ZIP para descargar
-      const distDir = path.join(workDir, 'dist', appName);
-      if (!fs.existsSync(distDir)) {
-        return res.status(500).send('No se generó la carpeta dist. Revisa los logs.');
-      }
-
-      const outZip = new AdmZip();
-      const files = fs.readdirSync(distDir);
-      files.forEach(file => {
-        if (file.endsWith('-win_x64.exe') || file.endsWith('.neu')) {
-          outZip.addLocalFile(path.join(distDir, file));
-        }
-      });
-
-      const zipPath = path.join(buildsDir, `${appName}.zip`);
-      outZip.writeZip(zipPath);
-
-      // Limpiamos el archivo subido
-      fs.unlinkSync(req.file.path);
-
-      res.download(zipPath, `${appName}-Windows.zip`, () => {
-        // Limpieza opcional después de descargar
-        fs.rmSync(workDir, { recursive: true, force: true });
-      });
-    });
+    return res.json({ ok: true, message: 'Workflow build-win32.yml disparado en GitHub Actions.' });
   } catch (err) {
-    res.status(500).send(`Error interno: ${err.message}`);
+    return res.status(500).json({ ok: false, error: err.message });
   }
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Servidor corriendo en puerto ${PORT}`));
-                                               
+app.listen(PORT, () => {
+  console.log(`Servidor corriendo en puerto ${PORT}`);
+});
