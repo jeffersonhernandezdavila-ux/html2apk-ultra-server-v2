@@ -3,124 +3,121 @@ name: Build Windows 7 32-bit EXE
 on:
   workflow_dispatch:
     inputs:
-      app_name:
-        description: 'App or game name'
-        required: true
-        default: 'LaRebelionDeSanta'
       game_url:
-        description: 'Download URL of ZIP or HTML package'
+        description: "URL del archivo .html o .zip del juego"
         required: true
-        default: ''
-      width:
-        description: 'Window width'
-        required: true
-        default: '1024'
-      height:
-        description: 'Window height'
-        required: true
-        default: '600'
-      fullscreen:
-        description: 'Fullscreen mode (true/false)'
-        required: true
-        default: 'false'
+        type: string
+      game_name:
+        description: "Nombre del ejecutable sin .exe"
+        required: false
+        default: "JuegoWin32"
+        type: string
+
+permissions:
+  contents: write
 
 jobs:
-  build-ia32:
-    runs-on: windows-latest
-
+  build-win32:
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: '18'
-
-      - name: Prepare Electron 22 ia32 workspace
-        shell: pwsh
+      - name: Preparar carpeta de trabajo
         run: |
-          $work = "$env:RUNNER_TEMP\electron_win32"
-          New-Item -ItemType Directory -Force -Path "$work\app" | Out-Null
+          mkdir -p pkg/app src
+          echo "${{ inputs.game_name || 'JuegoWin32' }}" > game_name.txt
 
-          if ("${{ inputs.game_url }}" -ne "") {
-            Invoke-WebRequest -Uri "${{ inputs.game_url }}" -OutFile "$work\game_package"
-            try {
-              Expand-Archive -Path "$work\game_package" -DestinationPath "$work\app" -Force
-            } catch {
-              Copy-Item "$work\game_package" "$work\app\index.html" -Force
-            }
-          } else {
-            "<h1>${{ inputs.app_name }}</h1><p>Upload your game from the panel.</p>" | Out-File "$work\app\index.html" -Encoding utf8
-          }
+      - name: Descargar paquete del juego
+        run: |
+          curl -L -sS "${{ inputs.game_url }}" -o src/game_input
 
-          $pkg = @{
-            name = "la-rebelion-de-santa-win32"
-            version = "1.0.0"
-            description = "${{ inputs.app_name }}"
-            main = "main.js"
-            scripts = @{
-              pack = "electron-builder --win nsis --ia32"
-            }
-            devDependencies = @{
-              electron = "^22.3.27"
-              "electron-builder" = "^24.13.3"
-            }
-            build = @{
-              appId = "com.damian.larebeliondesanta"
-              productName = "${{ inputs.app_name }}"
-              win = @{
-                target = @(
-                  @{
-                    target = "nsis"
-                    arch = @("ia32")
+      - name: Extraer ZIP o copiar HTML a pkg/app
+        run: |
+          if file src/game_input | grep -qi "zip"; then
+            unzip -q src/game_input -d pkg/app
+          else
+            cp src/game_input pkg/app/index.html
+          fi
+          if [ ! -f pkg/app/index.html ]; then
+            FIRST_HTML=$(find pkg/app -maxdepth 3 -name "*.html" | head -n 1)
+            [ -n "$FIRST_HTML" ] && cp "$FIRST_HTML" pkg/app/index.html
+          fi
+          ls -la pkg/app
+
+      - name: Instalar dependencias de empaquetado (32-bit)
+        run: |
+          cd pkg
+          cat <<'EOF' > package.json
+          {
+            "name": "win32-html-game",
+            "version": "1.0.0",
+            "main": "main.js",
+            "scripts": {
+              "pack": "electron-builder --win --ia32 --dir"
+            },
+            "devDependencies": {
+              "electron": "^22.3.27",
+              "electron-builder": "^24.6.4"
+            },
+            "build": {
+              "appId": "com.html2apk.win32game",
+              "productName": "JuegoWin32",
+              "win": {
+                "target": [
+                  {
+                    "target": "nsis",
+                    "arch": ["ia32"]
                   }
-                )
+                ]
+              },
+              "directories": {
+                "output": "dist"
               }
             }
-          } | ConvertTo-Json -Depth 6
-
-          $pkg | Out-File "$work\package.json" -Encoding utf8
-
-          $mainJs = @"
-          const { app, BrowserWindow } = require('electron');
-          const path = require('path');
+          }
+          EOF
+          cat <<'EOF' > main.js
+          const { app, BrowserWindow } = require("electron");
+          const path = require("path");
 
           function createWindow() {
             const win = new BrowserWindow({
-              width: Number(${{ inputs.width }}) || 1024,
-              height: Number(${{ inputs.height }}) || 600,
-              fullscreen: (${{ inputs.fullscreen }} === true),
+              width: 1024,
+              height: 768,
               webPreferences: {
-                nodeIntegration: false,
                 contextIsolation: true
               }
             });
-
-            win.loadFile(path.join(__dirname, 'app', 'index.html'));
+            win.loadFile(path.join(__dirname, "app", "index.html"));
           }
 
-          app.whenReady().then(() => {
-            createWindow();
-            app.on('activate', () => {
-              if (BrowserWindow.getAllWindows().length === 0) createWindow();
-            });
+          app.whenReady().then(createWindow);
+          app.on("window-all-closed", () => {
+            if (process.platform !== "darwin") app.quit();
           });
+          EOF
+          npm install --no-audit --no-fund
 
-          app.on('window-all-closed', () => {
-            if (process.platform !== 'darwin') app.quit();
-          });
-          "@
+      - name: Compilar instalador/ejecutable Windows 32-bit
+        run: |
+          cd pkg
+          GAME_TITLE=$(cat ../game_name.txt | tr -cd '[:alnum:]_-')
+          [ -z "$GAME_TITLE" ] && GAME_TITLE="JuegoWin32"
+          npx electron-builder --win nsis --ia32 -c.productName="$GAME_TITLE" -c.artifactName="${GAME_TITLE}-Win32-Setup.\${ext}"
+          mkdir -p ../output
+          find dist -maxdepth 3 -iname "*.exe" -exec cp {} ../output/ \;
+          ls -lh ../output
 
-          $mainJs | Out-File "$work\main.js" -Encoding utf8
-
-          Set-Location $work
-          npm install
-          npm run pack
-
-      - name: Upload Windows 32-bit EXE artifact
+      - name: Subir EXE como Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.app_name }}-Win7-32bit-EXE
-          path: ${{ runner.temp }}/electron_win32/dist/*.exe
-          
+          name: windows-32bit-exe
+          path: output/*.exe
+
+      - name: Publicar EXE en Release latest-win32
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-win32
+          name: Latest Windows 32-bit Build
+          files: output/*.exe
+          make_latest: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
