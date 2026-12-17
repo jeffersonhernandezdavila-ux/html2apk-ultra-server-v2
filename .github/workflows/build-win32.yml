@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HTML2EXE Panel - La Rebelión de Santa</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      padding: 16px;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      justify-content: center;
+      min-height: 100vh;
+    }
+    .card {
+      width: 100%;
+      max-width: 520px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      padding: 20px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+    }
+    h1 {
+      font-size: 1.4rem;
+      margin: 0 0 6px 0;
+      color: #38bdf8;
+      text-align: center;
+    }
+    .sub {
+      text-align: center;
+      font-size: 0.85rem;
+      color: #94a3b8;
+      margin-bottom: 18px;
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      margin-top: 12px;
+      margin-bottom: 4px;
+      color: #cbd5e1;
+      font-weight: 600;
+    }
+    input[type="text"], input[type="url"], input[type="number"], select {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.95rem;
+    }
+    input[type="file"] {
+      width: 100%;
+      padding: 10px;
+      background: #0f172a;
+      border: 1px dashed #38bdf8;
+      border-radius: 10px;
+      color: #e2e8f0;
+      font-size: 0.9rem;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+    }
+    .row > div { flex: 1; }
+    .perms {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 8px;
+      background: #0f172a;
+      padding: 10px;
+      border-radius: 10px;
+      border: 1px solid #334155;
+    }
+    .perm-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.85rem;
+      color: #e2e8f0;
+      margin: 0;
+      font-weight: normal;
+      cursor: pointer;
+    }
+    button {
+      width: 100%;
+      margin-top: 18px;
+      padding: 13px;
+      border: none;
+      border-radius: 12px;
+      background: #0284c7;
+      color: white;
+      font-size: 1rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+    button:hover { background: #0369a1; }
+    button:disabled { background: #475569; cursor: not-allowed; }
+    #status {
+      margin-top: 14px;
+      padding: 10px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      display: none;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .ok { background: #064e3b; color: #a7f3d0; border: 1px solid #059669; }
+    .err { background: #7f1d1d; color: #fecaca; border: 1px solid #dc2626; }
+    .info { background: #1e3a8a; color: #bfdbfe; border: 1px solid #2563eb; }
+    .note {
+      margin-top: 14px;
+      font-size: 0.78rem;
+      color: #94a3b8;
+      background: #0f172a;
+      padding: 10px;
+      border-radius: 8px;
+      border-left: 3px solid #f59e0b;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>HTML → EXE Panel</h1>
+    <div class="sub">Intermediario PC & Android para Render</div>
+
+    <form id="buildForm">
+      <label for="serverUrl">URL de tu servidor en Render</label>
+      <input type="url" id="serverUrl" value="https://html2apk-ultra-server-v2-1.onrender.com" placeholder="https://tu-servidor.onrender.com" required>
+
+      <label for="appName">Nombre de la App / Juego</label>
+      <input type="text" id="appName" value="LaRebelionDeSanta" required>
+
+      <div class="row">
+        <div>
+          <label for="width">Ancho (px)</label>
+          <input type="number" id="width" value="1024" min="320">
+        </div>
+        <div>
+          <label for="height">Alto (px)</label>
+          <input type="number" id="height" value="600" min="240">
+        </div>
+      </div>
+
+      <label>Permisos y opciones de ventana</label>
+      <div class="perms">
+        <label class="perm-item"><input type="checkbox" id="fullscreen"> Pantalla completa</label>
+        <label class="perm-item"><input type="checkbox" id="resizable" checked> Redimensionable</label>
+        <label class="perm-item"><input type="checkbox" id="nativeApi"> API Nativa (archivos)</label>
+        <label class="perm-item"><input type="checkbox" id="alwaysOnTop"> Siempre visible</label>
+        <label class="perm-item"><input type="checkbox" id="allowInternet" checked> Internet / Red</label>
+        <label class="perm-item"><input type="checkbox" id="exitOnClose" checked> Cerrar proceso al salir</label>
+      </div>
+
+      <label for="gameFile">Archivo del juego (.html o .zip)</label>
+      <input type="file" id="gameFile" accept=".html,.zip" required>
+
+      <button type="submit" id="submitBtn">Compilar y descargar .ZIP (.EXE)</button>
+    </form>
+
+    <div id="status"></div>
+
+    <div class="note">
+      <strong>Nota para Windows 7:</strong> El paquete generado incluye <code>-win_x64.exe</code> y <code>resources.neu</code> (mantenlos juntos en la misma carpeta). En Windows 7 requiere tener instalado <strong>WebView2 Runtime 109</strong>.
+    </div>
+  </div>
+
+  <script>
+    const form = document.getElementById('buildForm');
+    const statusBox = document.getElementById('status');
+    const submitBtn = document.getElementById('submitBtn');
+
+    function showStatus(msg, type) {
+      statusBox.textContent = msg;
+      statusBox.className = type;
+      statusBox.style.display = 'block';
+    }
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const serverUrl = document.getElementById('serverUrl').value.replace(/\/+$/, '');
+      const appName = document.getElementById('appName').value.trim();
+      const fileInput = document.getElementById('gameFile');
+
+      if (!fileInput.files.length) {
+        return showStatus('Selecciona un archivo .html o .zip primero.', 'err');
+      }
+
+      const formData = new FormData();
+      formData.append('appName', appName);
+      formData.append('gameFile', fileInput.files[0]);
+      formData.append('width', document.getElementById('width').value);
+      formData.append('height', document.getElementById('height').value);
+      formData.append('fullscreen', document.getElementById('fullscreen').checked);
+      formData.append('resizable', document.getElementById('resizable').checked);
+      formData.append('nativeApi', document.getElementById('nativeApi').checked);
+      formData.append('alwaysOnTop', document.getElementById('alwaysOnTop').checked);
+      formData.append('allowInternet', document.getElementById('allowInternet').checked);
+      formData.append('exitOnClose', document.getElementById('exitOnClose').checked);
+
+      submitBtn.disabled = true;
+      showStatus('Subiendo y compilando en Render... Esto puede tardar entre 20 y 60 segundos.', 'info');
+
+      try {
+        const res = await fetch(`${serverUrl}/build`, {
+          method: 'POST',
+          body: formData
+        });
+
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(text || `Error HTTP ${res.status}`);
+        }
+
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${appName}-Windows.zip`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+
+        showStatus('¡Listo! Se descargó el paquete ZIP con tu .EXE.', 'ok');
+      } catch (err) {
+        showStatus('Error al compilar:\n' + err.message, 'err');
+      } finally {
+        submitBtn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
