@@ -23,18 +23,22 @@ const storage = multer.diskStorage({
 
 const upload = multer({
   storage,
-  limits: { fileSize: 100 * 1024 * 1024 } // hasta 100 MB
+  limits: { fileSize: 100 * 1024 * 1024 }
 });
 
+// Sirve el HTML principal cuando entras a la URL de Render
 app.get('/', (req, res) => {
-  res.json({
+  const htmlPath = path.join(__dirname, 'index.html');
+  if (fs.existsSync(htmlPath)) {
+    return res.sendFile(htmlPath);
+  }
+  return res.json({
     ok: true,
     service: 'html2apk-ultra-server-v2',
-    endpoints: ['POST /upload', 'GET /download/:filename', 'POST /trigger-win32']
+    endpoints: ['POST /upload', 'GET /download/:filename', 'POST /trigger-win32', 'GET /build-status']
   });
 });
 
-// Recibe el archivo (.zip o .html) y devuelve la URL pública para GitHub Actions
 app.post('/upload', upload.single('gameFile'), (req, res) => {
   if (!req.file) {
     return res.status(400).json({ ok: false, error: 'No se recibió ningún archivo.' });
@@ -50,7 +54,6 @@ app.post('/upload', upload.single('gameFile'), (req, res) => {
   });
 });
 
-// Sirve el archivo para que GitHub Actions lo descargue
 app.get('/download/:filename', (req, res) => {
   const safeFile = path.basename(req.params.filename);
   const filePath = path.join(uploadsDir, safeFile);
@@ -62,7 +65,6 @@ app.get('/download/:filename', (req, res) => {
   return res.download(filePath, safeFile);
 });
 
-// Opcional: dispara el workflow build-win32.yml desde el servidor usando GITHUB_TOKEN en Render
 app.post('/trigger-win32', async (req, res) => {
   const token = process.env.GITHUB_TOKEN;
   const repo = process.env.GITHUB_REPO || 'jeffersonhernandezdavila-ux/html2apk-ultra-server-v2';
@@ -116,7 +118,61 @@ app.post('/trigger-win32', async (req, res) => {
   }
 });
 
+// Consulta el último run de GitHub Actions para mostrar estado y errores en el mini cuadro
+app.get('/build-status', async (req, res) => {
+  const repo = req.query.repo || process.env.GITHUB_REPO || 'jeffersonhernandezdavila-ux/html2apk-ultra-server-v2';
+  const token = process.env.GITHUB_TOKEN;
+
+  const headers = { Accept: 'application/vnd.github+json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  try {
+    const runsRes = await fetch(
+      `https://api.github.com/repos/${repo}/actions/workflows/build-win32.yml/runs?per_page=1`,
+      { headers }
+    );
+
+    if (!runsRes.ok) {
+      const txt = await runsRes.text();
+      return res.status(runsRes.status).json({ ok: false, error: txt });
+    }
+
+    const runsData = await runsRes.json();
+    const run = runsData.workflow_runs && runsData.workflow_runs[0];
+    if (!run) {
+      return res.json({ ok: true, status: 'none', message: 'Aún no hay ejecuciones registradas.' });
+    }
+
+    let failedSteps = [];
+    if (run.conclusion === 'failure' && run.jobs_url) {
+      const jobsRes = await fetch(run.jobs_url, { headers });
+      if (jobsRes.ok) {
+        const jobsData = await jobsRes.json();
+        for (const job of jobsData.jobs || []) {
+          for (const step of job.steps || []) {
+            if (step.conclusion === 'failure') {
+              failedSteps.push(`${job.name} -> ${step.name}`);
+            }
+          }
+        }
+      }
+    }
+
+    return res.json({
+      ok: true,
+      id: run.id,
+      status: run.status,
+      conclusion: run.conclusion,
+      html_url: run.html_url,
+      failedSteps
+    });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
   console.log(`Servidor corriendo en puerto ${PORT}`);
 });
+    
