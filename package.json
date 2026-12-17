@@ -1,14 +1,14 @@
 {
-  "name": "santa-exe-server",
-  "version": "1.0.0",
+  "name": "html2apk-ultra-server-v2",
+  "version": "2.0.0",
+  "description": "Servidor intermediario para subir paquetes y disparar builds Win7 32-bit en GitHub Actions",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
   },
   "dependencies": {
-    "express": "^4.18.2",
-    "multer": "^1.4.5-lts.1",
-    "adm-zip": "^0.5.10",
-    "cors": "^2.8.5"
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "multer": "^1.4.5-lts.1"
   }
 }
