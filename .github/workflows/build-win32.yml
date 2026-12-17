@@ -18,41 +18,35 @@ permissions:
 
 jobs:
   build-win32:
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
-      - name: Preparar carpeta de trabajo
+      - name: Preparar carpetas y descargar juego
+        shell: pwsh
         run: |
-          mkdir -p pkg/app src
-          echo "${{ inputs.game_name || 'JuegoWin32' }}" > game_name.txt
+          New-Item -ItemType Directory -Force -Path pkg/app, src, output | Out-Null
+          Invoke-WebRequest -Uri "${{ inputs.game_url }}" -OutFile "src/game_input"
+          $bytes = Get-Content "src/game_input" -AsByteStream -TotalCount 2
+          if ($bytes.Length -ge 2 -and $bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B) {
+            Rename-Item "src/game_input" "game_input.zip" -Force
+            Expand-Archive -Path "src/game_input.zip" -DestinationPath "pkg/app" -Force
+          } else {
+            Copy-Item "src/game_input" "pkg/app/index.html" -Force
+          }
+          if (-not (Test-Path "pkg/app/index.html")) {
+            $first = Get-ChildItem "pkg/app" -Recurse -Filter "*.html" | Select-Object -First 1
+            if ($first) { Copy-Item $first.FullName "pkg/app/index.html" -Force }
+          }
 
-      - name: Descargar paquete del juego
+      - name: Configurar Electron 32-bit
+        shell: pwsh
         run: |
-          curl -L -sS "${{ inputs.game_url }}" -o src/game_input
-
-      - name: Extraer ZIP o copiar HTML a pkg/app
-        run: |
-          if file src/game_input | grep -qi "zip"; then
-            unzip -q src/game_input -d pkg/app
-          else
-            cp src/game_input pkg/app/index.html
-          fi
-          if [ ! -f pkg/app/index.html ]; then
-            FIRST_HTML=$(find pkg/app -maxdepth 3 -name "*.html" | head -n 1)
-            [ -n "$FIRST_HTML" ] && cp "$FIRST_HTML" pkg/app/index.html
-          fi
-          ls -la pkg/app
-
-      - name: Instalar dependencias de empaquetado (32-bit)
-        run: |
-          cd pkg
-          cat <<'EOF' > package.json
+          @'
           {
             "name": "win32-html-game",
             "version": "1.0.0",
+            "description": "Juego HTML5 empaquetado para Windows 32-bit",
+            "author": "Jefferson",
             "main": "main.js",
-            "scripts": {
-              "pack": "electron-builder --win --ia32 --dir"
-            },
             "devDependencies": {
               "electron": "^22.3.27",
               "electron-builder": "^24.6.4"
@@ -73,8 +67,9 @@ jobs:
               }
             }
           }
-          EOF
-          cat <<'EOF' > main.js
+          '@ | Set-Content -Path "pkg/package.json" -Encoding UTF8
+
+          @'
           const { app, BrowserWindow } = require("electron");
           const path = require("path");
 
@@ -93,18 +88,20 @@ jobs:
           app.on("window-all-closed", () => {
             if (process.platform !== "darwin") app.quit();
           });
-          EOF
+          '@ | Set-Content -Path "pkg/main.js" -Encoding UTF8
+
+          cd pkg
           npm install --no-audit --no-fund
 
-      - name: Compilar instalador/ejecutable Windows 32-bit
+      - name: Compilar EXE Windows 32-bit
+        shell: pwsh
         run: |
           cd pkg
-          GAME_TITLE=$(cat ../game_name.txt | tr -cd '[:alnum:]_-')
-          [ -z "$GAME_TITLE" ] && GAME_TITLE="JuegoWin32"
-          npx electron-builder --win nsis --ia32 -c.productName="$GAME_TITLE" -c.artifactName="${GAME_TITLE}-Win32-Setup.\${ext}"
-          mkdir -p ../output
-          find dist -maxdepth 3 -iname "*.exe" -exec cp {} ../output/ \;
-          ls -lh ../output
+          $title = ("${{ inputs.game_name }}" -replace '[^a-zA-Z0-9_-]', '')
+          if ([string]::IsNullOrWhiteSpace($title)) { $title = "JuegoWin32" }
+          npx electron-builder --win nsis --ia32 -c.productName="$title" -c.artifactName="$title-Win32-Setup.`${ext}"
+          Get-ChildItem "dist" -Recurse -Filter "*.exe" | Copy-Item -Destination "../output/" -Force
+          Get-ChildItem "../output"
 
       - name: Subir EXE como Artifact
         uses: actions/upload-artifact@v4
