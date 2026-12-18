@@ -27,7 +27,7 @@ jobs:
           Invoke-WebRequest -Uri "${{ inputs.game_url }}" -OutFile "src/game_input"
           $bytes = Get-Content "src/game_input" -AsByteStream -TotalCount 2
           if ($bytes.Length -ge 2 -and $bytes[0] -eq 0x50 -and $bytes[1] -eq 0x4B) {
-            Rename-Item "src/game_input" "src/game_input.zip" -Force
+            Copy-Item "src/game_input" "src/game_input.zip" -Force
             Expand-Archive -Path "src/game_input.zip" -DestinationPath "pkg/app" -Force
           } else {
             Copy-Item "src/game_input" "pkg/app/index.html" -Force
@@ -75,18 +75,49 @@ jobs:
           $pkgJson | Set-Content -Path "pkg/package.json" -Encoding UTF8
 
           @'
-          const { app, BrowserWindow } = require("electron");
+          const { app, BrowserWindow, dialog } = require("electron");
+          const fs = require("fs");
           const path = require("path");
+
+          app.disableHardwareAcceleration();
+
+          function resolveHtmlPath() {
+            const candidates = [
+              path.join(__dirname, "app", "index.html"),
+              path.join(__dirname, "index.html")
+            ];
+            for (const p of candidates) {
+              if (fs.existsSync(p)) return p;
+            }
+            return candidates[0];
+          }
 
           function createWindow() {
             const win = new BrowserWindow({
               width: 1024,
               height: 768,
+              show: false,
+              backgroundColor: "#140407",
               webPreferences: {
                 contextIsolation: true
               }
             });
-            win.loadFile(path.join(__dirname, "app", "index.html"));
+
+            win.once("ready-to-show", () => {
+              win.show();
+            });
+
+            win.webContents.on("did-fail-load", (_event, errorCode, errorDescription) => {
+              dialog.showErrorBox(
+                "Error al cargar el juego",
+                `Código ${errorCode}: ${errorDescription}`
+              );
+            });
+
+            const htmlFile = resolveHtmlPath();
+            win.loadFile(htmlFile).catch((err) => {
+              dialog.showErrorBox("Error al abrir el juego", String(err));
+            });
           }
 
           app.whenReady().then(createWindow);
